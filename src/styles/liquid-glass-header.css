@@ -256,7 +256,7 @@
   font-size: 13px;
   font-weight: 600;
   color: #ffffff !important;
-  background: linear-gradient(135deg, #1688f7 0%, #0d6ed4 100%);
+  background: linear-gradient(135deg, #0b68cd 0%, #0858b2 100%);
   border: 1px solid rgba(255, 255, 255, 0.4);
   box-shadow:
     0 8px 22px rgba(22, 136, 247, 0.3),
@@ -273,11 +273,16 @@
 
 .site-header-glass .header-actions .button.button-primary:hover {
   transform: translateY(-1px) scale(1.02);
-  background: linear-gradient(135deg, #1c92ff 0%, #0d6ed4 100%);
+  background: linear-gradient(135deg, #0d70d5 0%, #095ebd 100%);
   box-shadow:
     0 12px 32px rgba(22, 136, 247, 0.44),
     0 0 18px rgba(18, 205, 228, 0.35),
     inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+/* The pointer ring can cross the white label on fine-pointer devices. */
+body:has(.site-header-glass .header-actions .button.button-primary:hover) .custom-cursor.is-hovering {
+  border-color: #0b63c2;
 }
 
 .site-header-glass .header-actions .button.button-primary:active {
