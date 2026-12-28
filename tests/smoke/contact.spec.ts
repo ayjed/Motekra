@@ -8,6 +8,74 @@ test('native FAQ keyboard controls and inquiry anchor remain operable',async({pa
 test('sculpture has readable fallback and respects live reduced motion',async({page})=>{const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/contact');await expect.poll(()=>page.locator('[data-contact-word]').evaluateAll(nodes=>nodes.every(node=>Math.abs(new DOMMatrix(getComputedStyle(node).transform).m42)<1))).toBe(true);await page.emulateMedia({reducedMotion:'reduce'});await expect(page.locator('canvas')).toHaveCount(0);await expect(page.locator('.layer-paper')).toContainText('Let’s build');await expect(page.locator('.scene-boundary')).toHaveAttribute('data-scene-state','poster');expect(errors).toEqual([]);});
 test('no JavaScript keeps contact content, field labels and truthful unavailable form',async({browser})=>{const context=await browser.newContext({javaScriptEnabled:false,viewport:{width:390,height:844}});const page=await context.newPage();await page.goto('http://127.0.0.1:3000/contact');await expect(page.getByLabel('Your email',{exact:false})).toBeVisible();await expect(page.getByRole('button',{name:'Send inquiry'})).toBeEnabled();await page.locator('.faq summary').first().click();await expect(page.locator('.faq details').first().locator('p')).toBeVisible();await page.screenshot({path:`${dir}/contact-no-js-390.png`,fullPage:true});await context.close();});
 
-test('accessible validation, pending, accepted and rejected UI preserve accurate outcomes',async({page})=>{let status='accepted';await page.route('**/api/contact',async route=>{if(route.request().method()==='GET')return route.fulfill({json:{available:true}});await new Promise(resolve=>setTimeout(resolve,600));return route.fulfill({status:status==='accepted'?200:502,json:status==='accepted'?{ok:true,message:'Your inquiry was accepted by our email provider for delivery. Inbox arrival is not yet confirmed.',reference:'synthetic-ui-test'}:{ok:false,message:'We could not confirm email delivery. Your text is still in the form. Please wait before trying again.'}});});await page.goto('/contact');const button=page.getByRole('button',{name:'Send inquiry'});await button.click();await expect(page.locator('.inquiry-result[role=alert]')).toBeFocused();await expect(page.locator('.inquiry-result[role=alert]')).toContainText('Please check these fields');await page.locator('.inquiry-result[role=alert]').getByRole('link').first().click();await expect(page.locator('#name')).toBeFocused();await page.locator('#name').fill('Synthetic UI tester');await page.locator('#email').fill('ui-test@example.test');await page.locator('#projectType').selectOption('web-development');await page.locator('#message').fill('Synthetic inquiry for the local browser UI test only.');await button.click();await expect(page.getByRole('button',{name:'Sending inquiry'})).toBeDisabled();await expect(page.locator('.inquiry-result')).toContainText('Inbox arrival is not yet confirmed');await expect(page.locator('.inquiry-result')).toBeFocused();await page.screenshot({path:`${dir}/contact-success-ui-simulation-1440.png`,fullPage:true});let report=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze();await writeFile(`${dir}/axe-success-state.json`,JSON.stringify(report,null,2));expect(report.violations).toEqual([]);status='rejected';await page.reload();await page.locator('#name').fill('Synthetic UI tester');await page.locator('#email').fill('ui-test@example.test');await page.locator('#projectType').selectOption('not-sure');await page.locator('#message').fill('Synthetic inquiry retained after a simulated provider failure.');await button.click();await expect(page.locator('.inquiry-result[role=alert]')).toContainText('could not confirm');await expect(page.locator('#message')).toHaveValue('Synthetic inquiry retained after a simulated provider failure.');await page.setViewportSize({width:390,height:844});await page.locator('.inquiry-result').scrollIntoViewIfNeeded();await page.screenshot({path:`${dir}/contact-error-ui-simulation-390.png`});report=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze();await writeFile(`${dir}/axe-error-state.json`,JSON.stringify(report,null,2));expect(report.violations).toEqual([]);});
+test('accessible validation, pending, accepted and rejected UI preserve accurate outcomes', async ({ page }) => {
+  const delivery = Promise.withResolvers<void>();
+  let accepted = true;
+  await page.route('**/api/contact', async (route) => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { available: true } });
+    // Hold the response until the pending state is observed, independent of machine speed.
+    await delivery.promise;
+    return route.fulfill({
+      status: accepted ? 200 : 502,
+      json: accepted ? {
+        ok: true,
+        message: 'Your inquiry was accepted by our email provider for delivery. Inbox arrival is not yet confirmed.',
+        reference: 'synthetic-ui-test',
+      } : {
+        ok: false,
+        message: 'We could not confirm email delivery. Your text is still in the form. Please wait before trying again.',
+      },
+    });
+  });
+
+  await page.goto('/contact');
+  const button = page.getByRole('button', { name: 'Send inquiry' });
+  const alert = page.locator('.inquiry-result[role=alert]');
+  await button.click();
+  await expect(alert).toBeFocused();
+  await expect(alert).toContainText('Please review the highlighted fields before sending.');
+  await alert.getByRole('link').first().click();
+  await expect(page.locator('#name')).toBeFocused();
+
+  await page.locator('#name').fill('Synthetic UI tester');
+  await page.locator('#email').fill('ui-test@example.test');
+  await page.locator('#projectType').selectOption('web-development');
+  await page.locator('#message').fill('Synthetic inquiry for the local browser UI test only.');
+  await button.click();
+  try {
+    await expect(page.getByRole('button', { name: 'Sending inquiry' })).toBeDisabled();
+  } finally {
+    delivery.resolve();
+  }
+  await expect(page.locator('.inquiry-result')).toContainText('Inbox arrival is not yet confirmed');
+  await expect(page.locator('.inquiry-result')).toBeFocused();
+  await page.screenshot({ path: `${dir}/contact-success-ui-simulation-1440.png`, fullPage: true });
+  const tags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+  const successReport = await new AxeBuilder({ page }).withTags(tags).analyze();
+  await writeFile(`${dir}/axe-success-state.json`, JSON.stringify(successReport, null, 2));
+  expect(successReport.violations).toEqual([]);
+
+  accepted = false;
+  await page.reload();
+  await page.locator('#name').fill('Synthetic UI tester');
+  await page.locator('#email').fill('ui-test@example.test');
+  await page.locator('#projectType').selectOption('not-sure');
+  const message = 'Synthetic inquiry retained after a simulated provider failure.';
+  await page.locator('#message').fill(message);
+  const [rejection] = await Promise.all([
+    page.waitForResponse((response) =>
+      response.url().endsWith('/api/contact') && response.request().method() === 'POST'),
+    button.click(),
+  ]);
+  expect(rejection.status()).toBe(502);
+  await expect(alert).toContainText('could not confirm');
+  await expect(page.locator('#message')).toHaveValue(message);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await alert.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${dir}/contact-error-ui-simulation-390.png` });
+  const errorReport = await new AxeBuilder({ page }).withTags(tags).analyze();
+  await writeFile(`${dir}/axe-error-state.json`, JSON.stringify(errorReport, null, 2));
+  expect(errorReport.violations).toEqual([]);
+});
 
 test('WebGL probe failure retains the static sculpture and form',async({page})=>{await page.addInitScript(()=>{const original=HTMLCanvasElement.prototype.getContext;Object.defineProperty(HTMLCanvasElement.prototype,'getContext',{value:function(this:HTMLCanvasElement,kind:string,...args:unknown[]){return kind==='webgl2'||kind==='webgl'?null:Reflect.apply(original,this,[kind,...args]);}});});await page.goto('/contact');await expect(page.locator('.scene-boundary')).toHaveAttribute('data-scene-state','error');await expect(page.locator('canvas')).toHaveCount(0);await expect(page.locator('.scene-poster')).toHaveCSS('opacity','1');await expect(page.locator('.layer-paper')).toContainText('Let’s build');await page.screenshot({path:`${dir}/contact-webgl-error-1440.png`});});
