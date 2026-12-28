@@ -11,6 +11,7 @@ Use Node 22.13+ and pnpm 11.25.0. Run `pnpm install --frozen-lockfile`, then `pn
 - `pnpm test`: publication and SEO configuration safeguards.
 - `pnpm build`: production build.
 - `pnpm start`: serve that build.
+- `pnpm test:analytics`: run [consent, route and lead checks](docs/ga4-regression.md) against the running production build with analytics and inquiry delivery intercepted.
 - `pnpm test:smoke`: with production server running on port 3000, run Chromium/Chrome smoke tests and capture five routes at five widths. Uses installed Chrome (`channel: chrome`). If absent, install the Playwright Chrome channel explicitly or change the test config to an available browser.
 - `pnpm test:motion`: with `MOTION_LAB_ENABLED=true` at build time for local review, evaluate 3D, motion, cleanup, mobile/reduced-motion/no-JS fallbacks and record a short walkthrough. Recording needs Playwright's FFmpeg helper (`pnpm exec playwright install ffmpeg`). The test browser uses software-WebGL flags for reproducibility; these are not site runtime requirements.
 

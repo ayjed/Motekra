@@ -14,11 +14,19 @@ export type ConsentChoice = "granted" | "denied" | "unset";
 export const CONSENT_STORAGE_KEY = "motekra_analytics_consent";
 export const CONSENT_EVENT_NAME = "motekra:consent-change";
 
+// If storage becomes read-only, a previous opt-in must not override a withdrawal.
+let deniedForDocument = false;
+
+export function hasUnpersistedDenial(): boolean {
+  return deniedForDocument;
+}
+
 let isModalOpen = false;
 const modalListeners = new Set<() => void>();
 
 export function getStoredConsent(): ConsentChoice {
   if (typeof window === "undefined") return "unset";
+  if (deniedForDocument) return "denied";
   try {
     const val = window.localStorage.getItem(CONSENT_STORAGE_KEY);
     if (val === "granted") {
@@ -37,8 +45,17 @@ export function setStoredConsent(choice: "granted" | "denied"): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(CONSENT_STORAGE_KEY, choice);
+    deniedForDocument = false;
   } catch {
-    // Handle QuotaExceededError or SecurityError safely
+    if (choice === "denied") {
+      try {
+        // Storage may be full but still allow deleting the old grant.
+        window.localStorage.removeItem(CONSENT_STORAGE_KEY);
+        deniedForDocument = false;
+      } catch {
+        deniedForDocument = true;
+      }
+    }
   }
 
   // Dispatch local custom event for current window

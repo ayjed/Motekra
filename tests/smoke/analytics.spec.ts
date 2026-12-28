@@ -1,18 +1,48 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+const google = /googletagmanager\.com|google-analytics\.com|analytics\.google\.com|doubleclick\.net/;
+
+function events(page: Page, name: string) {
+  return page.evaluate((eventName) => (window.dataLayer ?? [])
+    .map((args) => Array.from(args as unknown[]))
+    .filter(([command, event]) => command === "event" && event === eventName)
+    .map((args) => args[2] as Record<string, string>), name);
+}
+
+async function submitInquiry(page: Page) {
+  await page.locator("#name").fill("Test Visitor");
+  await page.locator("#email").fill("visitor@example.com");
+  await page.locator("#projectType").selectOption("web-development");
+  await page.locator("#message").fill("Synthetic analytics regression inquiry. Do not send.");
+  await page.getByRole("button", { name: /Send Inquiry/i }).click();
+}
 
 test.describe("MOTEKRA Google Analytics 4 Browser Integration", () => {
+  test.use({ serviceWorkers: "block" });
+
   test.beforeEach(async ({ context }) => {
     await context.clearCookies();
+    // Cover every tab and keyboard test. Individual page mocks take precedence.
+    await context.route(google, (route) =>
+      route.fulfill({ contentType: "application/javascript", body: "" }));
+    await context.route("**/api/contact**", (route) => route.abort());
+  });
+
+  test.afterEach(async ({ page }) => {
+    const errors = (await page.consoleMessages()).filter((msg) =>
+      msg.type() === "error" && /gtag|ga4|google-analytics|googletagmanager/i.test(msg.text()));
+    expect(errors.map((msg) => msg.text())).toEqual([]);
+    expect(await page.pageErrors()).toEqual([]);
   });
 
   test("1. No GA4 network requests before consent", async ({ page }) => {
     const gaRequests: string[] = [];
-    await page.route(/googletagmanager\.com|google-analytics\.com/, (route) => {
+    await page.route(google, (route) => {
       gaRequests.push(route.request().url());
       return route.fulfill({ status: 200, contentType: "application/javascript", body: "" });
     });
 
-    await page.goto("http://localhost:3000/");
+    await page.goto("/");
 
     // Wait for hydration and banner appearance
     await expect(page.locator(".consent-banner-wrapper")).toBeVisible({ timeout: 10000 });
@@ -31,12 +61,12 @@ test.describe("MOTEKRA Google Analytics 4 Browser Integration", () => {
 
   test("2. Accept loads tracking exactly once", async ({ page }) => {
     const gaRequests: string[] = [];
-    await page.route(/googletagmanager\.com|google-analytics\.com/, (route) => {
+    await page.route(google, (route) => {
       gaRequests.push(route.request().url());
       return route.fulfill({ status: 200, contentType: "application/javascript", body: "" });
     });
 
-    await page.goto("http://localhost:3000/");
+    await page.goto("/");
     await expect(page.locator(".consent-banner-wrapper")).toBeVisible();
 
     // Click Accept Analytics
@@ -52,7 +82,7 @@ test.describe("MOTEKRA Google Analytics 4 Browser Integration", () => {
     expect(scriptSrc).toContain("G-D521RGZ87P");
 
     // Verify network request to gtag.js occurred
-    expect(gaRequests.some((url) => url.includes("googletagmanager.com/gtag/js"))).toBe(true);
+    await expect.poll(() => gaRequests.filter((url) => url.includes("googletagmanager.com/gtag/js"))).toHaveLength(1);
 
     // Verify stored preference in localStorage
     const storedConsent = await page.evaluate(() => localStorage.getItem("motekra_analytics_consent"));
@@ -80,12 +110,12 @@ test.describe("MOTEKRA Google Analytics 4 Browser Integration", () => {
 
   test("3. Decline prevents tracking and persists across reloads", async ({ page }) => {
     const gaRequests: string[] = [];
-    await page.route(/googletagmanager\.com|google-analytics\.com/, (route) => {
+    await page.route(google, (route) => {
       gaRequests.push(route.request().url());
       return route.fulfill({ status: 200, contentType: "application/javascript", body: "" });
     });
 
-    await page.goto("http://localhost:3000/");
+    await page.goto("/");
     await expect(page.locator(".consent-banner-wrapper")).toBeVisible();
 
     // Click Decline
@@ -111,57 +141,27 @@ test.describe("MOTEKRA Google Analytics 4 Browser Integration", () => {
   });
 
   test("4. Navigation produces one pageview per route", async ({ page }) => {
-    await page.route(/googletagmanager\.com|google-analytics\.com/, (route) => {
-      return route.fulfill({ status: 200, contentType: "application/javascript", body: "" });
-    });
 
     // Set consent to granted before navigating
     await page.addInitScript(() => {
       localStorage.setItem("motekra_analytics_consent", "granted");
     });
 
-    await page.goto("http://localhost:3000/");
-    await page.waitForTimeout(500);
+    await page.goto("/");
+    const views = async () => (await events(page, "page_view")).map((event) => event.page_path);
+    const expected = ["/"];
+    await expect.poll(views).toEqual(expected);
 
-    // Helper to get all page_view events from dataLayer
-    const getPageViews = async () => {
-      return page.evaluate(() => {
-        return (window.dataLayer || [])
-          .filter((args) => {
-            const arr = Array.from(args as unknown[]);
-            return arr[0] === "event" && arr[1] === "page_view";
-          })
-          .map((args) => {
-            const arr = Array.from(args as unknown[]);
-            return (arr[2] as Record<string, string>)?.page_path;
-          });
-      });
-    };
-
-    const initialViews = await getPageViews();
-    expect(initialViews).toEqual(["/"]);
-
-    // Navigate to /work via header navigation link
-    await page.locator("header nav").getByRole("link", { name: "Work" }).click();
-    await page.waitForURL("**/work");
-    await page.waitForTimeout(500);
-
-    const viewsAfterWork = await getPageViews();
-    expect(viewsAfterWork).toEqual(["/", "/work"]);
-
-    // Navigate to /about
-    await page.locator("header nav").getByRole("link", { name: "About" }).click();
-    await page.waitForURL("**/about");
-    await page.waitForTimeout(500);
-
-    const viewsAfterAbout = await getPageViews();
-    expect(viewsAfterAbout).toEqual(["/", "/work", "/about"]);
+    for (const label of ["Work", "About", "Services", "Contact", "Work"]) {
+      const path = "/" + label.toLowerCase();
+      await page.locator("header nav").getByRole("link", { name: label, exact: true }).click();
+      await page.waitForURL("**" + path);
+      expected.push(path);
+      await expect.poll(views).toEqual(expected);
+    }
   });
 
   test("5. Contact failures produce no generate_lead event", async ({ page }) => {
-    await page.route(/googletagmanager\.com|google-analytics\.com/, (route) => {
-      return route.fulfill({ status: 200, contentType: "application/javascript", body: "" });
-    });
 
     // Mock API failure
     await page.route("**/api/contact", async (route) => {
@@ -178,7 +178,7 @@ test.describe("MOTEKRA Google Analytics 4 Browser Integration", () => {
       localStorage.setItem("motekra_analytics_consent", "granted");
     });
 
-    await page.goto("http://localhost:3000/contact");
+    await page.goto("/contact");
 
     // Fill contact form
     await page.locator("#name").fill("Test Lead");
@@ -203,9 +203,6 @@ test.describe("MOTEKRA Google Analytics 4 Browser Integration", () => {
   });
 
   test("6. Successful inquiries produce exactly one lead event without PII", async ({ page }) => {
-    await page.route(/googletagmanager\.com|google-analytics\.com/, (route) => {
-      return route.fulfill({ status: 200, contentType: "application/javascript", body: "" });
-    });
 
     // Mock API success
     await page.route("**/api/contact", async (route) => {
@@ -222,7 +219,7 @@ test.describe("MOTEKRA Google Analytics 4 Browser Integration", () => {
       localStorage.setItem("motekra_analytics_consent", "granted");
     });
 
-    await page.goto("http://localhost:3000/contact");
+    await page.goto("/contact");
 
     await page.locator("#name").fill("Alice Lead");
     await page.locator("#email").fill("alice-lead@example.com");
@@ -244,8 +241,7 @@ test.describe("MOTEKRA Google Analytics 4 Browser Integration", () => {
 
     expect(leadEvents).toHaveLength(1);
     const leadParams = (leadEvents[0] as unknown[])[2] as Record<string, unknown>;
-    expect(leadParams.event_category).toBe("engagement");
-    expect(leadParams.event_label).toBe("contact_inquiry");
+    expect(leadParams).toEqual({ event_category: "engagement", event_label: "contact_inquiry" });
 
     // Zero PII in event payload
     expect(leadParams).not.toHaveProperty("name");
@@ -259,7 +255,7 @@ test.describe("MOTEKRA Google Analytics 4 Browser Integration", () => {
       localStorage.setItem("motekra_analytics_consent", "granted");
     });
 
-    await page.goto("http://localhost:3000/");
+    await page.goto("/");
 
     // Locate footer cookie preferences button
     const prefButton = page.locator(".footer-cookie-btn");
@@ -274,11 +270,7 @@ test.describe("MOTEKRA Google Analytics 4 Browser Integration", () => {
     await expect(dialog).toBeVisible();
 
     // Focus should be inside dialog
-    const focusedInsideDialog = await page.evaluate(() => {
-      const modal = document.querySelector('[role="dialog"]');
-      return modal?.contains(document.activeElement) ?? false;
-    });
-    expect(focusedInsideDialog).toBe(true);
+    await expect(dialog.locator(":focus")).toHaveCount(1);
 
     // Test Tab wrap: press Tab multiple times to verify focus wraps within dialog
     for (let i = 0; i < 4; i++) {
@@ -300,7 +292,7 @@ test.describe("MOTEKRA Google Analytics 4 Browser Integration", () => {
       localStorage.setItem("motekra_analytics_consent", "granted");
     });
 
-    await page.goto("http://localhost:3000/");
+    await page.goto("/");
 
     const prefButton = page.locator(".footer-cookie-btn");
     await prefButton.scrollIntoViewIfNeeded();
@@ -328,18 +320,18 @@ test.describe("MOTEKRA Google Analytics 4 Browser Integration", () => {
 
   test("9. Revoking consent stops further analytics", async ({ page }) => {
     const gaRequests: string[] = [];
-    await page.route(/googletagmanager\.com|google-analytics\.com/, (route) => {
+    await page.route(google, (route) => {
       gaRequests.push(route.request().url());
       return route.fulfill({ status: 200, contentType: "application/javascript", body: "" });
     });
 
-    await page.goto("http://localhost:3000/");
+    await page.goto("/");
 
     // 1. Accept analytics first via banner
     const acceptBtn = page.getByRole("button", { name: "Accept Analytics" });
     await expect(acceptBtn).toBeVisible();
     await acceptBtn.click();
-    await page.waitForTimeout(300);
+    await expect.poll(() => gaRequests.length).toBe(1);
 
     const initialConsent = await page.evaluate(() => localStorage.getItem("motekra_analytics_consent"));
     expect(initialConsent).toBe("granted");
@@ -369,7 +361,7 @@ test.describe("MOTEKRA Google Analytics 4 Browser Integration", () => {
     // 5. Navigate to /about
     await page.locator("header nav").getByRole("link", { name: "About" }).click();
     await page.waitForURL("**/about");
-    await page.waitForTimeout(500);
+    await expect(page.locator("#ga4-script")).toHaveCount(0);
 
     // 6. Verify NO new page_view events occurred for /about
     const aboutPageViews = await page.evaluate(() => {
@@ -390,7 +382,7 @@ test.describe("MOTEKRA Google Analytics 4 Browser Integration", () => {
     // Mobile viewport (iPhone 14 / modern standard mobile)
     await page.setViewportSize({ width: 390, height: 844 });
 
-    await page.goto("http://localhost:3000/");
+    await page.goto("/");
 
     const banner = page.locator(".consent-banner-wrapper");
     await expect(banner).toBeVisible();
@@ -416,9 +408,6 @@ test.describe("MOTEKRA Google Analytics 4 Browser Integration", () => {
 
   test("11. Mobile navigation and successful inquiry track consented events once", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.route(/googletagmanager\.com|google-analytics\.com/, (route) => {
-      return route.fulfill({ status: 200, contentType: "application/javascript", body: "" });
-    });
     await page.route("**/api/contact", async (route) => {
       if (route.request().method() === "GET") {
         return route.fulfill({ json: { available: true } });
@@ -465,5 +454,90 @@ test.describe("MOTEKRA Google Analytics 4 Browser Integration", () => {
       .filter((args) => args[0] === "event" && args[1] === "generate_lead"));
     expect(leadEvents).toHaveLength(1);
     expect(JSON.stringify(leadEvents)).not.toContain("mobile-test@example.com");
+  });
+
+  test("12. Consent on a campaign landing retains only safe attribution", async ({ page }) => {
+    await page.goto("/work?utm_source=partner&utm_medium=cpc&token=private#hidden");
+    await page.getByRole("button", { name: "Accept Analytics" }).click();
+    await expect.poll(() => events(page, "page_view")).toEqual([expect.objectContaining({
+      page_path: "/work",
+      page_location: new URL("/work?utm_source=partner&utm_medium=cpc", page.url()).href,
+    })]);
+    const queued = await page.evaluate(() => JSON.stringify(window.dataLayer));
+    expect(queued).not.toMatch(/private|hidden/);
+  });
+
+  test("13. Revocation in another tab disables the current tab", async ({ context, page }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Accept Analytics" }).click();
+    await expect(page.locator("#ga4-script")).toHaveCount(1);
+    const other = await context.newPage();
+    await other.goto("/about");
+    await expect(other.locator("#ga4-script")).toHaveCount(1);
+    await other.locator(".footer-cookie-btn").click();
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: "domcontentloaded" }),
+      other.waitForNavigation({ waitUntil: "domcontentloaded" }),
+      other.getByRole("button", { name: "Revoke / Disable Analytics" }).click(),
+    ]);
+    for (const tab of [page, other]) {
+      await expect.poll(() => tab.evaluate(() => window["ga-disable-G-D521RGZ87P"])).toBe(true);
+      await expect(tab.locator("#ga4-script")).toHaveCount(0);
+      expect(await events(tab, "page_view")).toEqual([]);
+    }
+  });
+
+  test("Withdrawal survives a read-only preference during client navigation", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Accept Analytics" }).click();
+    await expect(page.locator("#ga4-script")).toHaveCount(1);
+    await page.evaluate(() => {
+      const block = () => { throw new DOMException("Read only", "SecurityError"); };
+      Storage.prototype.setItem = block;
+      Storage.prototype.removeItem = block;
+    });
+    await page.locator(".footer-cookie-btn").click();
+    await page.getByRole("button", { name: "Revoke / Disable Analytics" }).click();
+    await expect(page.locator("#ga4-script")).toHaveCount(0);
+    await page.locator("header nav").getByRole("link", { name: "About" }).click();
+    await page.waitForURL("**/about");
+    await expect(page.locator("#ga4-script")).toHaveCount(0);
+    expect(await page.evaluate(() => window["ga-disable-G-D521RGZ87P"])).toBe(true);
+    expect((await events(page, "page_view")).map((item) => item.page_path)).toEqual(["/"]);
+  });
+
+  for (const scenario of [
+    { label: "unconfirmed delivery", status: 202, consent: "granted", ok: true },
+    { label: "malformed success", status: 200, consent: "granted", ok: "true" },
+    { label: "application failure", status: 200, consent: "granted", ok: false },
+    { label: "declined consent", status: 200, consent: "denied", ok: true },
+  ]) {
+    test("No conversion for " + scenario.label, async ({ page }) => {
+      await page.addInitScript((consent) => {
+        localStorage.setItem("motekra_analytics_consent", consent);
+      }, scenario.consent);
+      await page.route("**/api/contact", (route) => route.fulfill({
+        status: scenario.status, json: { ok: scenario.ok, message: "Synthetic reply" },
+      }));
+      await page.goto("/contact");
+      await submitInquiry(page);
+      const confirmed = scenario.status === 200 && scenario.ok === true;
+      await expect(page.locator(confirmed ? ".inquiry-result.is-success" : ".inquiry-result.is-error")).toBeVisible();
+      expect(await events(page, "generate_lead")).toEqual([]);
+    });
+  }
+
+  test("Analytics failure cannot turn confirmed delivery into a retry", async ({ page }) => {
+    await page.route("**/api/contact", (route) => route.fulfill({
+      status: 200, json: { ok: true, message: "Delivery confirmed" },
+    }));
+    await page.goto("/contact");
+    await page.getByRole("button", { name: "Accept Analytics" }).click();
+    await page.evaluate(() => {
+      window.gtag = () => { throw new Error("Synthetic tag failure"); };
+    });
+    await submitInquiry(page);
+    await expect(page.locator(".inquiry-result.is-success")).toContainText("Delivery confirmed");
+    await expect(page.locator(".contact-submit-btn")).toBeDisabled();
   });
 });

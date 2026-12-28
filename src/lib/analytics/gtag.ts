@@ -99,10 +99,19 @@ export function sanitizePathname(rawPath: string): string {
   if (!rawPath) return "/";
   const segments = rawPath.split("/").map((segment) => {
     if (!segment) return "";
+    // URL.pathname retains escapes. Inspect the decoded segment, but never
+    // re-emit decoded delimiters or forward opaque nested escapes.
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      return "[redacted]";
+    }
     if (
-      EMAIL_PATTERN.test(segment) ||
-      PHONE_PATTERN.test(segment) ||
-      TOKEN_HEX_PATTERN.test(segment)
+      decoded.includes("@") ||
+      /%[0-9a-f]{2}/i.test(decoded) ||
+      PHONE_PATTERN.test(decoded) ||
+      TOKEN_HEX_PATTERN.test(decoded)
     ) {
       return "[redacted]";
     }
@@ -306,12 +315,16 @@ export function disableGtag(): void {
 
   // Revoke consent signals in dataLayer if gtag is initialized
   if (typeof window.gtag === "function") {
-    window.gtag("consent", "update", {
-      analytics_storage: "denied",
-      ad_storage: "denied",
-      ad_user_data: "denied",
-      ad_personalization: "denied",
-    });
+    try {
+      window.gtag("consent", "update", {
+        analytics_storage: "denied",
+        ad_storage: "denied",
+        ad_user_data: "denied",
+        ad_personalization: "denied",
+      });
+    } catch {
+      // A broken third-party runtime must not prevent local revocation.
+    }
   }
 
   // Remove script from DOM if present
