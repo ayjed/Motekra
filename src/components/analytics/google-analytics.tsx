@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import {
-  getStoredConsent,
+  hasUnpersistedDenial,
   hasAnalyticsConsent,
   onConsentChange,
 } from "@/lib/analytics/consent";
@@ -14,54 +14,25 @@ export function GoogleAnalytics() {
   const hadConsentRef = useRef<boolean>(false);
 
   useEffect(() => {
-    hadConsentRef.current = hasAnalyticsConsent();
-
-    // If visitor previously granted consent, initialize tracking on mount;
-    // otherwise ensure tracking is explicitly disabled.
-    if (hadConsentRef.current) {
-      initGtag();
-      if (pathname) {
-        pageview(pathname);
-      }
-    } else {
-      disableGtag();
-    }
-
-    // Subscribe to consent state changes (both local and cross-tab storage events)
-    const unsubscribe = onConsentChange(() => {
-      const choice = getStoredConsent();
-      if (choice === "granted") {
-        hadConsentRef.current = true;
+    function syncConsent() {
+      const wasGranted = hadConsentRef.current;
+      hadConsentRef.current = hasAnalyticsConsent();
+      if (hadConsentRef.current) {
         initGtag();
-        if (pathname) {
-          pageview(pathname);
-        }
-      } else {
-        // Treat EVERY state other than "granted" as non-consent!
-        // This includes "denied" and "unset" (e.g. after localStorage.clear() or key removal).
-        const wasGranted = hadConsentRef.current;
-        hadConsentRef.current = false;
-        disableGtag();
-
-        // If tag was already loaded into runtime, perform a controlled refresh
-        // to cleanly purge memory, active Google sockets, and script execution.
-        if (wasGranted && typeof window !== "undefined") {
-          window.location.reload();
-        }
+        // usePathname excludes the campaign query. Only the sanitizer may
+        // forward its allowlisted values. Deduplication stays path-based.
+        if (pathname) pageview(pathname + window.location.search);
+        return;
       }
-    });
 
-    return () => {
-      unsubscribe();
-    };
-  }, [pathname]);
-
-  // Track client-side route transitions when consent is granted
-  useEffect(() => {
-    if (!pathname) return;
-    if (hasAnalyticsConsent()) {
-      pageview(pathname);
+      disableGtag();
+      // A reload clears an active runtime, but would revive a stale grant
+      // if the browser refused both writing and removing the preference.
+      if (wasGranted && !hasUnpersistedDenial()) window.location.reload();
     }
+
+    syncConsent();
+    return onConsentChange(syncConsent);
   }, [pathname]);
 
   return null;

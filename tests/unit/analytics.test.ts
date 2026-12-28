@@ -198,29 +198,28 @@ describe("Consent Mode v2 Signal Ordering and Basic Consent Mode", () => {
       ad_personalization: "denied",
     });
 
-    // Call 2: consent update (analytics granted, ad signals denied)
-    const call2 = dataLayer[1] as unknown as IArguments;
-    expect(call2[0]).toBe("consent");
-    expect(call2[1]).toBe("update");
-    expect(call2[2]).toEqual({
+    // Suppress automatic page views before any grant, including during tag startup.
+    const defaults = dataLayer[1] as unknown as IArguments;
+    expect(defaults[0]).toBe("set");
+    expect(defaults[1]).toEqual({
+      send_page_view: false,
+      page_location: expect.any(String),
+      page_referrer: expect.any(String),
+    });
+
+    const update = dataLayer[2] as unknown as IArguments;
+    expect(update[0]).toBe("consent");
+    expect(update[1]).toBe("update");
+    expect(update[2]).toEqual({
       analytics_storage: "granted",
       ad_storage: "denied",
       ad_user_data: "denied",
       ad_personalization: "denied",
     });
 
-    // Call 3: js timestamp
-    const call3 = dataLayer[2] as unknown as IArguments;
-    expect(call3[0]).toBe("js");
-    expect(call3[1]).toBeInstanceOf(Date);
-
-    // Call 4: global page_location & page_referrer setting for automatic events
-    const call4 = dataLayer[3] as unknown as IArguments;
-    expect(call4[0]).toBe("set");
-    expect(call4[1]).toEqual({
-      page_location: expect.any(String),
-      page_referrer: expect.any(String),
-    });
+    const timestamp = dataLayer[3] as unknown as IArguments;
+    expect(timestamp[0]).toBe("js");
+    expect(timestamp[1]).toBeInstanceOf(Date);
 
     // Call 5: config without automatic page_view and advertising disabled
     const call5 = dataLayer[4] as unknown as IArguments;
@@ -239,6 +238,16 @@ describe("Consent Mode v2 Signal Ordering and Basic Consent Mode", () => {
     const script = scriptMap.get("ga4-script") as { src: string; async: boolean };
     expect(script.src).toContain(`https://www.googletagmanager.com/gtag/js?id=${GA_MEASUREMENT_ID}`);
     expect(script.async).toBe(true);
+  });
+
+  it("still removes the script if the analytics runtime throws during withdrawal", () => {
+    setStoredConsent("granted");
+    initGtag();
+    mockWindow.gtag = () => { throw new Error("Tag runtime failed"); };
+    disableGtag();
+    expect(scriptMap.has("ga4-script")).toBe(false);
+    expect(window[`ga-disable-${GA_MEASUREMENT_ID}`]).toBe(true);
+    delete mockWindow.gtag;
   });
 
   it("disableGtag revokes consent signals, sets ga-disable flag, and removes script tag", () => {
@@ -322,6 +331,22 @@ describe("Automatic URL Privacy & Campaign Attribution", () => {
     expect(sanitizePathname(safePath)).toBe("/services/web-development");
   });
 
+  it("redacts encoded path data before it reaches events or same-site referrers", () => {
+    const path = "/work/test%40example.com/%2B1234567890/%ZZ";
+    const expected = "/work/[redacted]/[redacted]/[redacted]";
+    expect(sanitizePathname(path)).toBe(expected);
+    expect(getSafePageLocation(path)).toBe(mockWindow.location.origin + expected);
+    const previous = mockDocument.referrer;
+    try {
+      mockDocument.referrer = mockWindow.location.origin + path;
+      expect(getSafeReferrer()).toBe(mockWindow.location.origin + expected);
+    } finally {
+      mockDocument.referrer = previous;
+    }
+    expect(sanitizePathname("/test%2540example.com")).toBe("/[redacted]");
+    expect(sanitizePathname("/work/caf%C3%A9")).toBe("/work/caf%C3%A9");
+  });
+
   it("prefers origin-only external referrers while keeping pathname for internal referrers", () => {
     // External referrer: should only keep origin
     mockDocument.referrer = "https://external-search.com/search?q=motekra+agency&client=desktop#top";
@@ -352,6 +377,28 @@ describe("Cross-Tab Consent Synchronization and Storage Error Handling", () => {
 
     expect(() => setStoredConsent("granted")).not.toThrow();
     mockStorage.shouldThrow = false;
+  });
+
+  it("removes a prior grant when saving denial fails", () => {
+    setStoredConsent("granted");
+    vi.spyOn(mockStorage, "setItem").mockImplementationOnce(() => {
+      throw new Error("QuotaExceededError");
+    });
+    setStoredConsent("denied");
+    expect(hasAnalyticsConsent()).toBe(false);
+    expect(mockStorage.getItem(CONSENT_STORAGE_KEY)).toBeNull();
+  });
+
+  it("honors withdrawal even if a read-only store still returns the old grant", () => {
+    setStoredConsent("granted");
+    vi.spyOn(mockStorage, "setItem").mockImplementationOnce(() => { throw new Error("blocked"); });
+    vi.spyOn(mockStorage, "removeItem").mockImplementationOnce(() => { throw new Error("blocked"); });
+    setStoredConsent("denied");
+    expect(mockStorage.getItem(CONSENT_STORAGE_KEY)).toBe("granted");
+    expect(getStoredConsent()).toBe("denied");
+    expect(hasAnalyticsConsent()).toBe(false);
+    setStoredConsent("granted");
+    expect(hasAnalyticsConsent()).toBe(true);
   });
 
   it("reacts to cross-tab storage event when consent is revoked in another tab", () => {

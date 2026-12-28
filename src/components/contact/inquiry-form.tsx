@@ -59,18 +59,21 @@ export function InquiryForm() {
         !("message" in payload) ||
         typeof payload.message !== "string" ||
         typeof payload.ok !== "boolean" ||
-        (payload.ok && !response.ok)
+        (payload.ok && response.status !== 200)
       ) {
         throw new Error("Invalid status");
       }
 
       const contactResult = payload as ContactResult;
-      if (contactResult.ok && response.ok && !hasTrackedLead.current) {
-        hasTrackedLead.current = true;
-        trackGenerateLead();
-      }
-
       show(contactResult);
+      if (contactResult.ok && !hasTrackedLead.current) {
+        hasTrackedLead.current = true;
+        try {
+          trackGenerateLead();
+        } catch {
+          // Analytics is optional. Never invite a retry after confirmed delivery.
+        }
+      }
     } catch {
       show({
         ok: false,

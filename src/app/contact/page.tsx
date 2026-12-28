@@ -83,7 +83,6 @@ export default function Contact() {
                   target="_blank"
                   rel="noopener noreferrer"
                   className="channel-btn linkedin-btn"
-                  aria-label="Visit MOTEKRA on LinkedIn"
                 >
                   <LinkedInIcon className="channel-icon" />
                   <span className="channel-btn-text">
