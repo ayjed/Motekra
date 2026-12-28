@@ -30,6 +30,29 @@ intercepts the Google tag and analytics requests, and mocks or blocks
   Failed, pending, malformed and declined cases must not create conversions.
   A tag failure must never turn confirmed delivery into a request to resubmit.
 
+## Check the tag before deployment
+
+A mock script tests application commands. The loaded tag can also send an
+automatic page view before destination configuration takes effect. Keep
+`send_page_view: false` and the sanitized location and referrer in the global
+defaults before the consent update, as well as in destination configuration.
+
+Use an isolated browser context with service workers blocked. Intercept all
+requests before navigation. Allow only the local build, mock contact delivery,
+and fulfill the tag script from the public static script without forwarding
+any page URL, cookies or visitor data. Fulfill collection requests locally
+without forwarding them. Block all other external requests.
+
+1. Start without consent at `/contact?utm_source=sample&name=Canary&token=TestOnly`.
+   Confirm no tag request until acceptance.
+2. Accept, submit a synthetic inquiry to the mock, and follow an internal
+   link. Repeat a full page load with stored consent. Inspect the intercepted
+   query strings and request bodies, including batched events.
+3. Require one page view per navigation, only the safe campaign value on
+   the landing URL, and one lead after acceptance by the mock. Reject any
+   raw name, token, form field or reference in any event, including automatic
+   events. Retain only sanitized counts. Do not send test events to production.
+
 ## Post-deployment verification
 
 1. Record the deployed revision, UTC time, browser, device and hostname. In a

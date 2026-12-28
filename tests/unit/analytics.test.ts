@@ -198,29 +198,28 @@ describe("Consent Mode v2 Signal Ordering and Basic Consent Mode", () => {
       ad_personalization: "denied",
     });
 
-    // Call 2: consent update (analytics granted, ad signals denied)
-    const call2 = dataLayer[1] as unknown as IArguments;
-    expect(call2[0]).toBe("consent");
-    expect(call2[1]).toBe("update");
-    expect(call2[2]).toEqual({
+    // Suppress automatic page views before any grant, including during tag startup.
+    const defaults = dataLayer[1] as unknown as IArguments;
+    expect(defaults[0]).toBe("set");
+    expect(defaults[1]).toEqual({
+      send_page_view: false,
+      page_location: expect.any(String),
+      page_referrer: expect.any(String),
+    });
+
+    const update = dataLayer[2] as unknown as IArguments;
+    expect(update[0]).toBe("consent");
+    expect(update[1]).toBe("update");
+    expect(update[2]).toEqual({
       analytics_storage: "granted",
       ad_storage: "denied",
       ad_user_data: "denied",
       ad_personalization: "denied",
     });
 
-    // Call 3: js timestamp
-    const call3 = dataLayer[2] as unknown as IArguments;
-    expect(call3[0]).toBe("js");
-    expect(call3[1]).toBeInstanceOf(Date);
-
-    // Call 4: global page_location & page_referrer setting for automatic events
-    const call4 = dataLayer[3] as unknown as IArguments;
-    expect(call4[0]).toBe("set");
-    expect(call4[1]).toEqual({
-      page_location: expect.any(String),
-      page_referrer: expect.any(String),
-    });
+    const timestamp = dataLayer[3] as unknown as IArguments;
+    expect(timestamp[0]).toBe("js");
+    expect(timestamp[1]).toBeInstanceOf(Date);
 
     // Call 5: config without automatic page_view and advertising disabled
     const call5 = dataLayer[4] as unknown as IArguments;

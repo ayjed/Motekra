@@ -457,14 +457,25 @@ test.describe("MOTEKRA Google Analytics 4 Browser Integration", () => {
   });
 
   test("12. Consent on a campaign landing retains only safe attribution", async ({ page }) => {
-    await page.goto("/work?utm_source=partner&utm_medium=cpc&token=private#hidden");
+    await page.goto("/work?utm_source=partner&utm_medium=cpc&token=private&phone=2025550123&name=Canary#hidden");
     await page.getByRole("button", { name: "Accept Analytics" }).click();
     await expect.poll(() => events(page, "page_view")).toEqual([expect.objectContaining({
       page_path: "/work",
       page_location: new URL("/work?utm_source=partner&utm_medium=cpc", page.url()).href,
     })]);
     const queued = await page.evaluate(() => JSON.stringify(window.dataLayer));
-    expect(queued).not.toMatch(/private|hidden/);
+    expect(queued).not.toMatch(/private|hidden|Canary|2025550123/);
+    const commands = await page.evaluate(() =>
+      (window.dataLayer ?? []).map((args) => Array.from(args as unknown[]))
+    );
+    expect(commands.slice(0, 3)).toEqual([
+      ["consent", "default", expect.objectContaining({ analytics_storage: "denied" })],
+      ["set", expect.objectContaining({
+        send_page_view: false,
+        page_location: new URL("/work?utm_source=partner&utm_medium=cpc", page.url()).href,
+      })],
+      ["consent", "update", expect.objectContaining({ analytics_storage: "granted" })],
+    ]);
   });
 
   test("13. Revocation in another tab disables the current tab", async ({ context, page }) => {

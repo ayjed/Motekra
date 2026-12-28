@@ -260,7 +260,17 @@ export function initGtag(): void {
     ad_personalization: "denied",
   });
 
-  // 2. Google Consent Mode v2: Update analytics_storage to granted; keep ads denied
+  // 2. Set privacy defaults before the consent update can activate the tag.
+  // Destination config alone can be too late to stop an automatic view of the raw URL.
+  const safeLocation = getSafePageLocation();
+  const safeReferrer = getSafeReferrer();
+  window.gtag("set", {
+    send_page_view: false,
+    page_location: safeLocation,
+    page_referrer: safeReferrer,
+  });
+
+  // 3. Google Consent Mode v2: Update analytics_storage to granted; keep ads denied
   window.gtag("consent", "update", {
     analytics_storage: "granted",
     ad_storage: "denied",
@@ -268,17 +278,8 @@ export function initGtag(): void {
     ad_personalization: "denied",
   });
 
-  // 3. Initialize JS timestamp
+  // 4. Initialize JS timestamp
   window.gtag("js", new Date());
-
-  const safeLocation = getSafePageLocation();
-  const safeReferrer = getSafeReferrer();
-
-  // 4. Global default configuration for automatic events (session_start, etc.)
-  window.gtag("set", {
-    page_location: safeLocation,
-    page_referrer: safeReferrer,
-  });
 
   // 5. Configure GA4 without automatic pageviews and with advertising disabled
   window.gtag("config", GA_MEASUREMENT_ID, {
